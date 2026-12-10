@@ -1,51 +1,76 @@
-from .pieces import PIECES
-from itertools import permutations, product
+"""
+orientation3D.py - Génération des orientations 3D des pièces (mode pyramide).
+
+Dans la pyramide IQ-Puzzler Pro, chaque bille de l'étage z + 1 repose dans le creux formé
+par 4 billes de l'étage z : (x, y, z), (x + 1, y, z), (x, y + 1, z) et (x + 1, y + 1, z).
+L'axe z n'est donc pas perpendiculaire à x et y comme dans un cube classique :
+une pièce plane (2D) peut être posée soit à plat sur un étage, soit inclinée à 45°
+le long de l'une des deux diagonales de la pyramide.
+"""
+
+from __future__ import annotations
+
+from .pieces import PIECES, generate_orientations
+
+# Les 3 plans de pose valides dans la pyramide, définis chacun par deux vecteurs (axis_u, axis_v)
+# reliant deux billes voisines à angle droit (90°) dans la grille (x, y, z) :
+PYRAMID_PLANES = (
+    # 1. Plan horizontal : pièce posée à plat sur un même étage z
+    ((1, 0, 0), (0, 1, 0)),
+    # 2. Premier plan incliné à 45° : pièce qui monte en diagonale selon (x = y)
+    ((0, 0, 1), (-1, -1, 1)),
+    # 3. Second plan incliné à 45° : pièce qui monte selon l'autre diagonale (x = -y)
+    ((-1, 0, 1), (0, -1, 1)),
+)
 
 
-def normaliser3D(forme):
-    if not forme :
-        # verifier que la piece n'est pas vide
-        raise ValueError("une piéce de peut pas etre vide") 
-    # trouver la plus petit valeur de chaque coordoné : mini_x, mini_y, mini_z
-    mini = [min(point[i] for point in forme)for i in range(3)]
-    #retourne ce tuple trié
-    return tuple (sorted((x-mini[0],y-mini[1],z-mini[2]) for x,y,z in forme))
+def normalize_3d(shape) -> tuple[tuple[int, int, int], ...]:
+    """Ramène une forme 3D à l'origine (plus petits x, y, z à 0) et trie ses billes."""
+    if not shape:
+        raise ValueError("une pièce ne peut pas être vide")
 
-# verifie que la permutation est even ou odd , car le rearrangement des axes peut soit sortir une rotation valid ou une reflection donc faut
-# faire la distinction
-def _parite(perm):
-    inversions = sum(perm[i] > perm[j] for i in range(3) for j in range (i+1,3))
-    return (-1) ** inversions # ça retourne +1 pour une rotation et -1 pour une reflection
+    min_x = min(x for x, y, z in shape)
+    min_y = min(y for x, y, z in shape)
+    min_z = min(z for x, y, z in shape)
+
+    return tuple(sorted((x - min_x, y - min_y, z - min_z) for x, y, z in shape))
 
 
-# fonction pour generer des orientations des pieces 3d
-def generate_orientations3d(coords2d, autoriser_miroir=True):
-    base = [(x,y,0) for x,y in coords2d] # convertir une piece 2d au 3d
-    resultats = set()
-    #si on peut avoir un reflextion on examine la piece original et ca reflection
-    for miroir in ((False,True) if autoriser_miroir else (False,)):
-        # si on un miroir, le cordoné de x devient -x , sinon il reste le meme
-        points = [(-x if miroir else x,y,z) for x,y,z in base]
-        # ça generer des permutation de les axes de coordonné car une pieces dans XY peut etre orienté ver XZ ou YZ
-        for perm in permutations(range(3)):
-            # ça genere tout les combinations des signes pour les trois coordonnés : 3 coords donc 2^3 = 8 combinations possible
-            for signes in product((-1,1), repeat=3):
+def generate_orientations_3d(
+    coords_2d,
+    allow_mirror: bool = True,
+) -> list[tuple[tuple[int, int, int], ...]]:
+    """
+    Génère toutes les orientations 3D distinctes d'une pièce pour la pyramide.
+    On part des orientations 2D de la pièce (rotations + miroir) puis on projette
+    chacune d'elles dans les 3 plans valides de la pyramide.
+    """
+    orientations_2d = generate_orientations(coords_2d, allow_mirror=allow_mirror)
+    results = set()
 
-                # pour filterer des transformations
-                if _parite(perm) * signes[0] * signes[1] * signes[2] != 1:
-                    continue
-                resultat = [tuple(signes[i] * p[perm[i]] for i in range(3)) for p in points]
-                resultats.add(normaliser3D(resultat))
+    for shape_2d in orientations_2d:
+        for axis_u, axis_v in PYRAMID_PLANES:
+            shape_3d = [
+                (
+                    px * axis_u[0] + py * axis_v[0],
+                    px * axis_u[1] + py * axis_v[1],
+                    px * axis_u[2] + py * axis_v[2],
+                )
+                for px, py in shape_2d
+            ]
+            results.add(normalize_3d(shape_3d))
 
-    return sorted(resultats)
-
-
-
-def generer_catalogue3d(autoriser_miroir = True):
-    return {identifiant: generate_orientations3d(data['coords'], autoriser_miroir)
-            for identifiant, data in PIECES.items()}
-
+    return sorted(results)
 
 
+def generate_catalog_3d(
+    allow_mirror: bool = True,
+) -> dict[str, list[tuple[tuple[int, int, int], ...]]]:
+    """Génère le catalogue des orientations 3D pour les 12 pièces."""
+    return {
+        piece_id: generate_orientations_3d(piece["coords"], allow_mirror=allow_mirror)
+        for piece_id, piece in PIECES.items()
+    }
 
-CATALOGUE_3D = generer_catalogue3d()
+
+CATALOG_3D = generate_catalog_3d()

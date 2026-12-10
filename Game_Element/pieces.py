@@ -1,157 +1,162 @@
+"""
+pieces.py - Définition des 12 pièces du jeu et génération de leurs orientations 2D.
 
-#chaque pieces est representé par un nom, color, et les cordonnés des balls avec (x,y) : x for cols, y for rows
+Chaque pièce est représentée par un nom, une couleur et les coordonnées (x, y) de ses billes :
+- x : numéro de colonne
+- y : numéro de ligne
 
-PIECES = { 
-# A - Jaune (5 billes)
-# . . ● . 
-# ● ● ● ●
- "A" :{"nom" : "Jaune", "color" : "#F1C40F", "coords" : [(2,0),(0,1),(1,1),(2,1),(3,1)],},
+Le catalogue CATALOG contient, pour chaque pièce, toutes ses orientations distinctes
+(4 rotations x 2 faces), ce qui correspond au domaine "forme" de chaque variable du CSP.
+"""
 
-# B - Orange (5 billes)
-# . . ●
-# ● ● ●
-# . ● .
- "B":{"nom": "Orange","color":"#E67E22", "coords":[(2,0),(0,1),(1,1),(2,1),(1,2)]},
+from __future__ import annotations
 
-# C - Rouge vif (5 billes)
-# ● ● ● ●
-# . . . ●
- "C":{"nom": "Rouge", "color":"#E74C3C", "coords":[(0,0),(1,0),(2,0),(3,0),(3,1)]},
+PIECES = {
+    # A - Jaune (5 billes)
+    # . . ● .
+    # ● ● ● ●
+    "A": {"name": "Yellow", "color": "#F1C40F", "coords": [(2, 0), (0, 1), (1, 1), (2, 1), (3, 1)]},
 
-# D - Rouge bordeaux (4 billes)
-# . ●
-# ● ●
-# ● .
-  "D":{"nom":"Bordeaux","color":"#922B21","coords":[(1,0),(0,1),(1,1),(0,2)]},
+    # B - Orange (5 billes)
+    # . . ●
+    # ● ● ●
+    # . ● .
+    "B": {"name": "Orange", "color": "#E67E22", "coords": [(2, 0), (0, 1), (1, 1), (2, 1), (1, 2)]},
 
-# E - Rose (5 billes)
-# ● .
-# ● .
-# ● ●
-# . ●
-  "E":{"nom" : "Rose","color": "#E84393", "coords":[(0,0),(0,1),(0,2),(1,2),(1,3)]},
+    # C - Rouge vif (5 billes)
+    # ● ● ● ●
+    # . . . ●
+    "C": {"name": "Red", "color": "#E74C3C", "coords": [(0, 0), (1, 0), (2, 0), (3, 0), (3, 1)]},
 
-# F - Violet foncé (5 billes)
-# . . ●
-# . ● ●
-# ● ● .
+    # D - Rouge bordeaux (4 billes)
+    # . ●
+    # ● ●
+    # ● .
+    "D": {"name": "Burgundy", "color": "#922B21", "coords": [(1, 0), (0, 1), (1, 1), (0, 2)]},
 
- "F":{"nom" :"Violet","color":"#8E44AD","coords":[(2,0),(1,1),(2,1),(0,2),(1,2)]},
+    # E - Rose (5 billes)
+    # ● .
+    # ● .
+    # ● ●
+    # . ●
+    "E": {"name": "Pink", "color": "#E84393", "coords": [(0, 0), (0, 1), (0, 2), (1, 2), (1, 3)]},
 
- # G - Bleu foncé (4 billes)
- # . ● ● ●
- # ● . . .
- "G":{"nom":"Bluef","color":"#1B1464","coords":[(0, 0), (1, 0), (2, 0), (0, 1)]},
+    # F - Violet foncé (5 billes)
+    # . . ●
+    # . ● ●
+    # ● ● .
+    "F": {"name": "Purple", "color": "#8E44AD", "coords": [(2, 0), (1, 1), (2, 1), (0, 2), (1, 2)]},
 
- # H - Bleu cyan (5 billes en grand L)
- # . . ●
- # . . ●
- # ● ● ●
+    # G - Bleu foncé (4 billes)
+    # ● ● ●
+    # ● . .
+    "G": {"name": "DarkBlue", "color": "#1B1464", "coords": [(0, 0), (1, 0), (2, 0), (0, 1)]},
 
-  "H":{"nom":"Cyan","color":"#00CEC9","coords":[(2,0),(2,1),(0,2),(1,2),(2,2)]},
+    # H - Bleu cyan (5 billes en grand L)
+    # . . ●
+    # . . ●
+    # ● ● ●
+    "H": {"name": "Cyan", "color": "#00CEC9", "coords": [(2, 0), (2, 1), (0, 2), (1, 2), (2, 2)]},
 
- # I - Bleu ciel (3 billes en petit coin)
- # ● ●
- # . ●
-  "I":{"nom":"ciel","color":"#74B9FF","coords":[(0,0),(1,0),(1,1)]},
+    # I - Bleu ciel (3 billes en petit coin)
+    # ● ●
+    # . ●
+    "I": {"name": "SkyBlue", "color": "#74B9FF", "coords": [(0, 0), (1, 0), (1, 1)]},
 
- # J - Turquoise pâle (5 billes : anneau carré de 4 + 1 au-dessus)
- # ● .
- # ● ●
- # ● ●
-  "J":{"nom":"Turquoise","color":"#55E6C1","coords":[(0,0),(0,1),(1,1),(0,2),(1,2)]},
+    # J - Turquoise pâle (5 billes : carré de 4 + 1 au-dessus)
+    # ● .
+    # ● ●
+    # ● ●
+    "J": {"name": "Turquoise", "color": "#55E6C1", "coords": [(0, 0), (0, 1), (1, 1), (0, 2), (1, 2)]},
 
- # K - Vert émeraude (4 billes en T)
- # ● ● ●
- # . ● .
+    # K - Vert émeraude (4 billes en T)
+    # ● ● ●
+    # . ● .
+    "K": {"name": "Emerald", "color": "#27AE60", "coords": [(0, 0), (1, 0), (2, 0), (1, 1)]},
 
-   "K":{"nom":"Vertém","color":"#27AE60","coords":[(0,0),(1,0),(2,0),(1,1)]},
-
- # L - Vert pomme (5 billes en U vertical)
- # ● ●
- # . ●
- # ● ●
-
-   "L":{"nom":"Vertpom","color":"#A8E6CF","coords":[(0,0),(1,0),(1,1),(0,2),(1,2)]},
+    # L - Vert pomme (5 billes en U vertical)
+    # ● ●
+    # . ●
+    # ● ●
+    "L": {"name": "AppleGreen", "color": "#A8E6CF", "coords": [(0, 0), (1, 0), (1, 1), (0, 2), (1, 2)]},
 }
 
-#bibliothéque pour les couleurs des pieces 
-Colorpieces = { 
-    id_pieces : piece["color"]
-    for id_pieces, piece in PIECES.items()
-            }
+# Dictionnaire des couleurs des pièces : {piece_id: couleur}
+PIECE_COLORS = {
+    piece_id: piece["color"]
+    for piece_id, piece in PIECES.items()
+}
 
-#Fonction normaliser() pour eviter des coordonnés negatives au point de rotation or reflection
-# le fait de normaliser est fait par une soustraction des coordonné par les x et y plus petit
-def normaliser(piece):
 
-    min_x = min(x for x,y in piece)
+def normalize(piece) -> tuple[tuple[int, int], ...]:
+    """
+    Ramène une forme dans le coin haut-gauche pour éviter les coordonnées négatives
+    après une rotation ou une réflexion.
+    On soustrait à chaque bille le plus petit x et le plus petit y de la forme.
+    """
+    min_x = min(x for x, y in piece)
+    min_y = min(y for x, y in piece)
 
-    min_y = min(y for x,y in piece)
-
-    resultat = []
-
-    for x,y in piece :
+    result = []
+    for x, y in piece:
         new_x = x - min_x
         new_y = y - min_y
-        resultat.append((new_x,new_y))
+        result.append((new_x, new_y))
 
-    return tuple(sorted(resultat)) #on utilise tuple et sorted pour eliminer des doublons ainsi que garder le meme ordre pour les boules
+    # tuple + sorted : même ordre des billes pour deux formes identiques (permet d'éliminer les doublons)
+    return tuple(sorted(result))
 
 
-#Fonction pour la rotation des pieces
-#le principe : un rotation de 90 deg est equivalent a : (x,y) -> (-y,x) + normaliser()
-
-def rotation(piece):
-
-    resultat = []
-    for x,y in piece :
+def rotate(piece) -> tuple[tuple[int, int], ...]:
+    """Rotation de 90° : (x, y) -> (-y, x), puis normalisation."""
+    result = []
+    for x, y in piece:
         new_y = x
         new_x = -y
-        resultat.append((new_x,new_y))
+        result.append((new_x, new_y))
 
-    return normaliser(resultat)        
+    return normalize(result)
 
 
-#fonction miroir : le principe est simple : (x,y) -> (-x,y)
-
-def miroir(piece):
-    resultat = []
-    for x,y in piece :
+def mirror(piece) -> tuple[tuple[int, int], ...]:
+    """Réflexion (retournement de la pièce) : (x, y) -> (-x, y), puis normalisation."""
+    result = []
+    for x, y in piece:
         new_x = -x
-        resultat.append((new_x,y))
+        result.append((new_x, y))
+
+    return normalize(result)
 
 
-    return normaliser(resultat)
+def generate_orientations(piece, allow_mirror: bool = True) -> list[tuple[tuple[int, int], ...]]:
+    """
+    Génère toutes les orientations distinctes d'une pièce :
+    rotations de 0°, 90°, 180° et 270° de la pièce originale (et de son reflet si autorisé).
+    """
+    orientations = set()  # le set élimine les orientations en double (pièces symétriques)
 
-
-#Fonction pour generer des orientations des pieces avec des rotations de 0,90,180,270 de la piece original et ça reflection
-
-def generate_orientations(piece):
-    listorientation = set() # pour eliminer des doublons
-
-    for reflet in (False, True):
-        if reflet :
-            forme = miroir(piece)
+    mirror_states = (False, True) if allow_mirror else (False,)
+    for is_reflected in mirror_states:
+        if is_reflected:
+            shape = mirror(piece)
         else:
-            forme = normaliser(piece)
+            shape = normalize(piece)
 
-        for i in range(4):
-            listorientation.add(forme)
-            forme = rotation(forme)
+        for _ in range(4):
+            orientations.add(shape)
+            shape = rotate(shape)
 
-    return sorted(listorientation)
-
-
-#Fonction pour generer le catalogue de tout les orientations possible pour les 12 pieces
+    return sorted(orientations)
 
 
-def generate_catalogue_orient():
-    catalogue = {}
+def generate_orientation_catalog() -> dict[str, list[tuple[tuple[int, int], ...]]]:
+    """Génère le catalogue de toutes les orientations 2D possibles pour les 12 pièces."""
+    catalog = {}
 
-    for id_piece, piece in PIECES.items() :
-        catalogue[id_piece] = generate_orientations(piece["coords"])
+    for piece_id, piece in PIECES.items():
+        catalog[piece_id] = generate_orientations(piece["coords"])
 
-    return catalogue
+    return catalog
 
-CATALOGUE = generate_catalogue_orient()
+
+CATALOG = generate_orientation_catalog()

@@ -1,157 +1,241 @@
+"""
+solver.py - Moteur de résolution CSP des défis 2D et 3D (IQ Puzzler Pro XXL).
+
+Modélisation du problème de satisfaction de contraintes :
+- Variables X : les pièces libres restant à placer
+- Domaines D : pour chaque pièce, les couples (orientation, position) valides sur le plateau initial
+- Contraintes C : chaque pièce reste dans le plateau et ne chevauche aucune autre pièce
+
+Résolution par Backtracking, guidé par l'heuristique de la case la plus contrainte (MRV)
+et accéléré par la consistance de nœud initiale (domaines D) ainsi que le filtrage des "îlots morts".
+"""
+
 from __future__ import annotations
+
 import time
-from collections import deque
 from typing import Any
 
-from Game_Element.pieces import PIECES, CATALOGUE
-from CSP.defis import Defi
+from CSP.defis import Challenge
+from Game_Element.orientation3D import CATALOG_3D
+from Game_Element.pieces import CATALOG, PIECES
+from Game_Element.plateau import Board
+from Game_Element.PlateauPyramid import PyramidBoard
 
-def critere_tri_piece(lettre: str) -> tuple[int, int]:
-            taille_piece = PIECES[lettre]["coords"]
-            nb_orientations = len(CATALOGUE[lettre])
-            return (taille_piece, nb_orientations)
 
-class SolverCSP:
+def piece_sort_key(letter: str) -> tuple[list[tuple[int, int]], int]:
+    """
+    Clé de tri heuristique des variables X (utilisée avec reverse=True dans CSPSolver).
+    Compare les coordonnées de référence de la pièce puis son nombre d'orientations 2D.
+    """
+    piece_coords = PIECES[letter]["coords"]
+    num_orientations = len(CATALOG[letter])
+    return (piece_coords, num_orientations)
+
+
+class CSPSolver:
     """
     Moteur de résolution CSP ad hoc (Test & Generate / Backtracking)
-    pour le jeu IQ-Puzzler Pro XXL.
+    pour les modes 2D (rectangle, losange) et 3D (pyramide) du jeu IQ-Puzzler Pro XXL.
     """
 
-    def __init__(self, defi: Defi, activer_ilots_morts: bool = True):
-        self.defi = defi
-        self.plateau: Plateau = defi.plateau
-        self.activer_ilots_morts = activer_ilots_morts
+    def __init__(self, challenge: Challenge, enable_dead_islands: bool = True):
+        self.challenge = challenge
+        self.board: Board | PyramidBoard = challenge.board
+        self.is_3d = isinstance(self.board, PyramidBoard)
+        self.catalog = CATALOG_3D if self.is_3d else CATALOG
+        self.enable_dead_islands = enable_dead_islands
 
-        # Tri heuristique des variables X plus lisible (taille décroissante, puis nombre d'orientations décroissant)
-        self.variables_X = sorted(defi.pieces_libres, key=critere_tri_piece, reverse=True)
+        # Tri heuristique des variables X (ordre décroissant selon piece_sort_key)
+        self.variables_x = sorted(challenge.free_pieces, key=piece_sort_key, reverse=True)
 
-        # Génération des domaines finis D en extension (consistance de nœud)
-        self.domaines_D = self._generer_domaines_initiaux()
+        # Génération des domaines finis D en extension (consistance de nœud sur le plateau initial)
+        self.domains_d = self._generate_initial_domains()
+
+        # Indexation des placements du domaine D par case couverte pour accélérer le Backtracking
+        self._placements_by_cell = self._index_domains_by_cell()
 
         # Métriques d'évaluation de l'IA
-        self.noeuds_explores: int = 0
+        self.explored_nodes: int = 0
         self.backtracks: int = 0
-        self.temps_execution_ms: float = 0.0
+        self.execution_time_ms: float = 0.0
 
-    def _generer_domaines_initiaux(self) -> dict[str, list[tuple[list[tuple[int, int]], int, int]]]:
-        """Construit le domaine D_i de chaque pièce X_i sur le plateau de départ.
-        Verifie les 2 contraintes: non-débordement et compatibilité avec les pièces 
-        verrouillées du défi)."""
-        domaines = {}
-        h = len(self.plateau.grille)
-        if h > 0:
-            w = len(self.plateau.grille[0])
+        # Historique des coups (placements et retraits) pour l'animation dans l'interface
+        self.steps: list[tuple[str, str, list[tuple]]] = []
+        self._record_steps: bool = False
+
+    def _generate_initial_domains(self) -> dict[str, list[tuple]]:
+        """
+        Construit le domaine D_i de chaque pièce libre X_i sur le plateau de départ.
+        Vérifie les 2 contraintes initiales : non-débordement du plateau et compatibilité
+        avec les pièces verrouillées du défi (consistance de nœud).
+        """
+        domains: dict[str, list[tuple]] = {}
+
+        if self.is_3d:
+            assert isinstance(self.board, PyramidBoard)
+            base = self.board.base
+            for piece_id in self.variables_x:
+                valid_placements = []
+                for orientation in CATALOG_3D[piece_id]:
+                    for z in range(base):
+                        limit = base - z
+                        for y in range(limit):
+                            for x in range(limit):
+                                if self.board.can_place(orientation, x, y, z):
+                                    valid_placements.append((orientation, x, y, z))
+                domains[piece_id] = valid_placements
         else:
-            w = 0
+            assert isinstance(self.board, Board)
+            height = self.board.height
+            width = self.board.width
+            for piece_id in self.variables_x:
+                valid_placements = []
+                for orientation in CATALOG[piece_id]:
+                    for x in range(width):
+                        for y in range(height):
+                            if self.board.can_place(orientation, x, y):
+                                valid_placements.append((orientation, x, y))
+                domains[piece_id] = valid_placements
 
-        """Parcours exhaustif de toutes les positions possibles pour chaque pièce X_i
-        et toutes ses orientations (rotation + miroir) sur le plateau."""
-        for piece_id in self.variables_X:
-            placements_valides = []
-            for orientation in CATALOGUE[piece_id]:
-                for x in range(w):
-                    for y in range(h):
-                        if self.plateau.peut_placer(orientation, x, y):
-                            placements_valides.append((orientation, x, y))
-            domaines[piece_id] = placements_valides
-        return domaines
+        return domains
 
-    def _detecter_ilot_mort(self, pieces_restantes: list[str]) -> bool:
+    def _index_domains_by_cell(self) -> dict[str, dict[tuple, list[tuple]]]:
+        """
+        Associe à chaque couple (piece_id, case) la liste des placements du domaine D_i
+        qui couvrent cette case. Permet au Backtracking d'exploiter directement les domaines D.
+        """
+        indexed: dict[str, dict[tuple, list[tuple]]] = {}
+
+        for piece_id, placements in self.domains_d.items():
+            by_cell: dict[tuple, list[tuple]] = {}
+            if self.is_3d:
+                for placement in placements:
+                    orientation, x0, y0, z0 = placement
+                    for dx, dy, dz in orientation:
+                        cell = (x0 + dx, y0 + dy, z0 + dz)
+                        by_cell.setdefault(cell, []).append(placement)
+            else:
+                for placement in placements:
+                    orientation, x0, y0 = placement
+                    for dx, dy in orientation:
+                        cell = (x0 + dx, y0 + dy)
+                        by_cell.setdefault(cell, []).append(placement)
+            indexed[piece_id] = by_cell
+
+        return indexed
+
+    def _detect_dead_island(self, remaining_pieces: list[str]) -> bool:
         """
         Heuristique ad hoc d'élagage : parcourt les composantes connexes de cases vides (BFS).
         Retourne True s'il existe un îlot vide impossible à combler :
-        - Taille strictement inférieure à la plus petite pièce restante (min 3 billes).
-        - Taille exactement égale à 3, 4 ou 5 alors qu'aucune pièce de cette taille n'est disponible.
+        - Taille strictement inférieure à la plus petite pièce restante.
+        - Taille ne pouvant accueillir qu'une seule pièce (< 2 * min_size), alors qu'aucune
+          pièce restante n'a exactement cette taille.
         """
-        if not pieces_restantes:
+        if not remaining_pieces:
             return False
 
-        # Récuperation de la taille du plus petit ilot vide
-        ilots_vides = self.plateau.get_ilots_vides()
-        smallest_ilot = None
-        for ilot in ilots_vides:
-            if smallest_ilot is None or len(ilot) < smallest_ilot:
-                smallest_ilot = len(ilot)
+        empty_islands = self.board.get_empty_islands()
+        if not empty_islands:
+            return False
 
-        # Récuperation de la taille de la plus petite pièce restante
-        taille_min = None
-        tailles_dispo = []
-        for piece_id in pieces_restantes:
-            if taille_min is None or len(PIECES[piece_id]["coords"]) < taille_min:
-                taille_min = len(PIECES[piece_id]["coords"])
-            tailles_dispo.append(len(PIECES[piece_id]["coords"]))
+        available_sizes = [len(PIECES[piece_id]["coords"]) for piece_id in remaining_pieces]
+        min_size = min(available_sizes)
 
-        # Coupure immédiate si l'îlot est plus petit que la plus petite pièce disponible
-        if smallest_ilot < taille_min:
-            return True
-        # Si l'îlot fait 3, 4 ou 5 cases, il ne peut être rempli que par une seule pièce
-        if smallest_ilot < 5 and smallest_ilot not in tailles_dispo:
-            return True
+        for island in empty_islands:
+            island_size = len(island)
+            # Coupure immédiate si l'îlot est plus petit que la plus petite pièce disponible
+            if island_size < min_size:
+                return True
+            # Si l'îlot est trop petit pour contenir 2 pièces, une seule pièce doit le remplir exactement
+            if island_size < 2 * min_size and island_size not in available_sizes:
+                return True
 
         return False
 
-    def resoudre(self) -> tuple[bool, dict[str, Any]]:
+    def solve(self, record_steps: bool = False) -> tuple[bool, dict[str, Any]]:
         """
         Lance la résolution CSP par Backtracking et retourne (succès, métriques).
+        Si record_steps vaut True, enregistre chaque placement et retrait dans self.steps
+        afin de pouvoir rejouer la recherche pas à pas dans l'interface graphique.
         """
-        self.noeuds_explores = 0
+        self.explored_nodes = 0
         self.backtracks = 0
-        debut = time.perf_counter()
+        self.steps = []
+        self._record_steps = record_steps
+        start_time = time.perf_counter()
 
-        succes = self._backtrack(self.variables_X[:])
+        success = self._backtrack(self.variables_x[:])
 
-        self.temps_execution_ms = round((time.perf_counter() - debut) * 1000, 3)
-        return succes, self.obtenir_metriques(succes)
+        self.execution_time_ms = round((time.perf_counter() - start_time) * 1000, 3)
+        self._record_steps = False
+        return success, self.get_metrics(success)
 
-    def _backtrack(self, pieces_restantes: list[str]) -> bool:
+    def _backtrack(self, remaining_pieces: list[str]) -> bool:
         """
         Boucle récursive de l'algorithme Test & Generate (Backtracking).
+        À chaque nœud, on choisit la case vide la plus contrainte (MRV) et on essaie de la couvrir
+        avec les placements valides (issus du domaine initial D) de chaque pièce restante.
         """
-        cible = self.plateau.case_la_plus_contrainte()
-        self.noeuds_explores += 1
-        
+        target_cell = self.board.most_constrained_cell()
+        self.explored_nodes += 1
+
         # Condition d'arrêt : toutes les cases sont remplies (instanciation complète consistante)
-        if cible is None:
+        if target_cell is None:
             return True
 
-        if not pieces_restantes:
+        # Il reste des cases vides mais plus aucune pièce : échec de cette branche
+        if not remaining_pieces:
             return False
 
-        xc, yc = cible
-
         # On essaie d'instancier une pièce parmi les variables restantes
-        for i, pid in enumerate(pieces_restantes):
-            nouvelles_restantes = pieces_restantes[:i] + pieces_restantes[i + 1 :]
-            
-            for orientation in CATALOGUE[pid]:
-                # Pour couvrir la case cible (xc, yc), l'une des billes (dx, dy)
-                # de la pièce doit se superposer à (xc, yc) -> ancrage en (xc - dx, yc - dy)
-                for dx, dy in orientation:
-                    x0, y0 = xc - dx, yc - dy
+        for index, piece_id in enumerate(remaining_pieces):
+            next_remaining = remaining_pieces[:index] + remaining_pieces[index + 1:]
+            candidate_placements = self._placements_by_cell[piece_id].get(target_cell, ())
 
-                    # Test de consistance (Contraintes C : unaire et binaire)
-                    if self.plateau.peut_placer(orientation, x0, y0):
-                        self.plateau.poser_piece(pid, orientation, x0, y0, False)
+            if self.is_3d:
+                assert isinstance(self.board, PyramidBoard)
+                for orientation, x0, y0, z0 in candidate_placements:
+                    if self.board.can_place(orientation, x0, y0, z0):
+                        self.board.place_piece(piece_id, orientation, x0, y0, z0, locked=False)
+                        if self._record_steps:
+                            self.steps.append(("place", piece_id, self.board.placed_pieces[piece_id]))
 
-                        # Filtrage ad hoc : vérification des îlots morts avant de descendre dans l'arbre
-                        if not self.activer_ilots_morts or not self._detecter_ilot_mort(nouvelles_restantes):
-                            if self._backtrack(nouvelles_restantes):
+                        if not self.enable_dead_islands or not self._detect_dead_island(next_remaining):
+                            if self._backtrack(next_remaining):
                                 return True
 
-                        # Retour arrière (Backtrack) : annulation de l'instanciation
-                        self.plateau.retirer_piece(pid)
+                        if self._record_steps:
+                            self.steps.append(("remove", piece_id, self.board.placed_pieces[piece_id]))
+                        self.board.remove_piece(piece_id)
+                        self.backtracks += 1
+            else:
+                assert isinstance(self.board, Board)
+                for orientation, x0, y0 in candidate_placements:
+                    if self.board.can_place(orientation, x0, y0):
+                        self.board.place_piece(piece_id, orientation, x0, y0, locked=False)
+                        if self._record_steps:
+                            self.steps.append(("place", piece_id, self.board.placed_pieces[piece_id]))
+
+                        if not self.enable_dead_islands or not self._detect_dead_island(next_remaining):
+                            if self._backtrack(next_remaining):
+                                return True
+
+                        if self._record_steps:
+                            self.steps.append(("remove", piece_id, self.board.placed_pieces[piece_id]))
+                        self.board.remove_piece(piece_id)
                         self.backtracks += 1
 
         return False
 
-    def obtenir_metriques(self, succes: bool) -> dict[str, Any]:
+    def get_metrics(self, success: bool) -> dict[str, Any]:
         """Retourne un dictionnaire récapitulatif des performances de la résolution."""
         return {
-            "id_defi": self.defi.id_defi,
-            "difficulte": self.defi.difficulte,
-            "succes": succes,
-            "variables_initiales": len(self.variables_X),
-            "noeuds_explores": self.noeuds_explores,
+            "challenge_id": self.challenge.challenge_id,
+            "difficulty": self.challenge.difficulty,
+            "success": success,
+            "initial_variables": len(self.variables_x),
+            "explored_nodes": self.explored_nodes,
             "backtracks": self.backtracks,
-            "temps_ms": self.temps_execution_ms,
+            "time_ms": self.execution_time_ms,
         }
