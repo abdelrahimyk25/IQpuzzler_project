@@ -63,7 +63,7 @@ def redessiner_grille_orthogonale(plateau, grille):
                 coord_x = COORD_X[colonne]
                 coord_y = COORD_Y[ligne]
                 couleur = COULEURS_PIECES[lettre]
-                boule = Boule(coord_x, coord_y, couleur)
+                boule = Boule(coord_x, coord_y, couleur, 25)
                 boule.dessiner(plateau.image_base)
 
 

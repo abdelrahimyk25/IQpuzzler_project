@@ -108,7 +108,7 @@ def redessiner_grille_diagonale(plateau, grille):
             if lettre != "#" and lettre is not None:
                 coord_x, coord_y = COORD_LOSANGE[(ligne, colonne)]
                 couleur = COULEURS_PIECES[lettre]
-                boule = Boule(coord_x, coord_y, couleur)
+                boule = Boule(coord_x, coord_y, couleur, 27)
                 boule.dessiner(plateau.image_base)
 
 
