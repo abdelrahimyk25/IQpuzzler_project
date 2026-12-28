@@ -5,6 +5,16 @@ jeu_2d_diagonal.py - Affichage du plateau 2D diagonal / losange (grille 9x9) et 
 import pygame
 
 from controleur_ia import SessionResolutionIA, dessiner_encadre_metriques
+from controleur_jvia import (
+    ORANGE_IA,
+    SessionJoueurVsIA,
+    dessiner_apercu_piece,
+    dessiner_bandeau_statut,
+    dessiner_cadre_plateau,
+    dessiner_halo_dernier_coup_ia,
+    dessiner_reserve_pieces,
+    trouver_case_survolee,
+)
 from ui import Image, Boule, Bouton
 
 # Couleurs de l'interface
@@ -112,12 +122,173 @@ def redessiner_grille_diagonale(plateau, grille):
                 boule.dessiner(plateau.image_base)
 
 
+def _redessiner_diag_echelle(plateau, grille, coords_pixels, rayon):
+    """Redessine une grille losange 9x9 sur une image redimensionnée (mode 2 plateaux)."""
+    plateau.reinitialiser()
+    for (col, lig), (px, py) in coords_pixels.items():
+        lettre = grille[lig][col]
+        if lettre != "#" and lettre is not None:
+            Boule(px, py, COULEURS_PIECES[lettre], rayon).dessiner(plateau.image_base)
+
+
+def _afficher_plateau_2d_diagonal_jvia(fenetre, id_defi, etat_retour):
+    """Mode Joueur vs IA (2 plateaux losanges séparés côte à côte : Joueur à gauche, IA à droite)."""
+    horloge = pygame.time.Clock()
+    police_titre = pygame.font.Font(None, 32)
+    police_bouton = pygame.font.Font(None, 22)
+    police_info = pygame.font.Font(None, 19)
+
+    larg_p, haut_p = 360, 212
+    sx, sy = larg_p / 667.0, haut_p / 392.0
+    rayon = max(8, round(27 * sx))
+    coords_pixels = {
+        (col, lig): (round(px * sx), round(py * sy))
+        for (lig, col), (px, py) in COORD_LOSANGE.items()
+    }
+
+    plateau_joueur = Image(0, 0, larg_p, haut_p, "plateau_2d_diagonal.png")
+    plateau_ia = Image(0, 0, larg_p, haut_p, "plateau_2d_diagonal.png")
+
+    session = SessionJoueurVsIA(id_defi)
+    _redessiner_diag_echelle(plateau_joueur, session.plateau_joueur.grid, coords_pixels, rayon)
+    _redessiner_diag_echelle(plateau_ia, session.plateau_ia.grid, coords_pixels, rayon)
+
+    bouton_pivoter = Bouton("Pivoter (R)", 0, 0, 128, 34, GRIS_CLAIR, BLEU)
+    bouton_miroir = Bouton("Miroir (F)", 0, 0, 120, 34, GRIS_CLAIR, BLEU)
+    bouton_annuler = Bouton("Annuler (Z)", 0, 0, 130, 34, GRIS_CLAIR, BLEU)
+    bouton_rejouer = Bouton("Rejouer", 0, 0, 115, 34, GRIS_CLAIR, BLEU)
+    bouton_menu = Bouton("Menu", 0, 0, 100, 34, GRIS_CLAIR, BLEU)
+    boutons_action = [bouton_pivoter, bouton_miroir, bouton_annuler, bouton_rejouer, bouton_menu]
+
+    cartes_pieces = {}
+    premier_affichage_fait = False
+
+    while True:
+        largeur_f = fenetre.get_width()
+        hauteur_f = fenetre.get_height()
+        maintenant = pygame.time.get_ticks()
+
+        if premier_affichage_fait and not session.calcul_ia_termine:
+            pygame.event.pump()
+            session.preparer_solution_ia()
+
+        if session.mettre_a_jour_ia(maintenant):
+            _redessiner_diag_echelle(plateau_ia, session.plateau_ia.grid, coords_pixels, rayon)
+
+        rect_statut = pygame.Rect(0, 0, min(772, largeur_f - 24), 46)
+        rect_statut.midtop = (largeur_f // 2, 30)
+
+        larg_cadre, haut_cadre = larg_p + 18, haut_p + 38
+        ecart_cadres = min(20, max(10, largeur_f - 2 * larg_cadre - 20))
+        x_depart_cadres = (largeur_f - (2 * larg_cadre + ecart_cadres)) // 2
+        y_cadres = rect_statut.bottom + 8
+
+        rect_cadre_j = pygame.Rect(x_depart_cadres, y_cadres, larg_cadre, haut_cadre)
+        rect_cadre_ia = pygame.Rect(rect_cadre_j.right + ecart_cadres, y_cadres, larg_cadre, haut_cadre)
+        plateau_joueur.rect.midbottom = (rect_cadre_j.centerx, rect_cadre_j.bottom - 8)
+        plateau_ia.rect.midbottom = (rect_cadre_ia.centerx, rect_cadre_ia.bottom - 8)
+
+        haut_reserve = max(120, min(175, hauteur_f - rect_cadre_j.bottom - 76))
+        rect_reserve = pygame.Rect(0, 0, min(772, largeur_f - 24), haut_reserve)
+        rect_reserve.midtop = (largeur_f // 2, rect_cadre_j.bottom + 8)
+
+        esp = 10
+        larg_tot = sum(b.rect.width for b in boutons_action) + esp * (len(boutons_action) - 1)
+        xc = (largeur_f - larg_tot) // 2
+        yb = rect_reserve.bottom + 8
+        for b in boutons_action:
+            b.rect.topleft = (xc, yb)
+            xc += b.rect.width + esp
+
+        pos_souris = pygame.mouse.get_pos()
+        clic_gauche = False
+        case_survolee = trouver_case_survolee(pos_souris, plateau_joueur.rect, coords_pixels, rayon + 4)
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return "quitter"
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    return etat_retour
+                elif event.key == pygame.K_r:
+                    session.pivoter_piece(1)
+                elif event.key == pygame.K_f:
+                    session.basculer_miroir_ou_plan()
+                elif event.key == pygame.K_z:
+                    if session.annuler_dernier_coup_joueur():
+                        _redessiner_diag_echelle(plateau_joueur, session.plateau_joueur.grid, coords_pixels, rayon)
+            elif event.type == pygame.MOUSEWHEEL:
+                session.pivoter_piece(1 if event.y >= 0 else -1)
+            elif event.type == pygame.MOUSEBUTTONDOWN:
+                if event.button == 1:
+                    clic_gauche = True
+                elif event.button == 3:
+                    session.pivoter_piece(1)
+
+        for b in boutons_action:
+            b.verifier_survol(pos_souris)
+
+        if clic_gauche:
+            if bouton_pivoter.est_survole:
+                session.pivoter_piece(1)
+            elif bouton_miroir.est_survole:
+                session.basculer_miroir_ou_plan()
+            elif bouton_annuler.est_survole:
+                if session.annuler_dernier_coup_joueur():
+                    _redessiner_diag_echelle(plateau_joueur, session.plateau_joueur.grid, coords_pixels, rayon)
+            elif bouton_rejouer.est_survole:
+                session.reinitialiser()
+                _redessiner_diag_echelle(plateau_joueur, session.plateau_joueur.grid, coords_pixels, rayon)
+                _redessiner_diag_echelle(plateau_ia, session.plateau_ia.grid, coords_pixels, rayon)
+            elif bouton_menu.est_survole:
+                return "menu"
+            else:
+                piece_cliquee = next((pid for pid, r in cartes_pieces.items() if r.collidepoint(pos_souris)), None)
+                if piece_cliquee is not None and not session.partie_terminee:
+                    session.selectionner_piece(piece_cliquee)
+                elif case_survolee is not None:
+                    if session.cliquer_plateau_joueur(case_survolee, maintenant):
+                        _redessiner_diag_echelle(plateau_joueur, session.plateau_joueur.grid, coords_pixels, rayon)
+
+        fenetre.fill(BLANC)
+
+        titre = police_titre.render(
+            f"Défi #{session.id_defi} — {session.difficulte} (2D Diagonal | Joueur vs IA)", True, NOIR
+        )
+        fenetre.blit(titre, titre.get_rect(center=(largeur_f // 2, 15)))
+        dessiner_bandeau_statut(fenetre, rect_statut, session)
+
+        titre_j = f"TON PLATEAU ({session.progression_joueur()}/{session.nb_pieces_a_poser} pièces)"
+        dessiner_cadre_plateau(fenetre, rect_cadre_j, titre_j, not session.partie_terminee and session.tour == "joueur", BLEU)
+        plateau_joueur.dessiner(fenetre)
+        dessiner_apercu_piece(fenetre, plateau_joueur.rect, session, case_survolee, coords_pixels, rayon)
+
+        titre_ia = f"PLATEAU IA — CSP ({session.progression_ia()}/{session.nb_pieces_a_poser} pièces)"
+        dessiner_cadre_plateau(fenetre, rect_cadre_ia, titre_ia, not session.partie_terminee and session.tour == "ia", ORANGE_IA)
+        plateau_ia.dessiner(fenetre)
+        dessiner_halo_dernier_coup_ia(fenetre, plateau_ia.rect, session, coords_pixels, rayon)
+
+        cartes_pieces = dessiner_reserve_pieces(fenetre, rect_reserve, session, pos_souris)
+        for b in boutons_action:
+            b.dessiner(fenetre, police_bouton)
+
+        aide = "Clic gauche : poser ou reprendre une pièce  |  Clic droit / R : pivoter  |  F : miroir  |  Z : annuler"
+        fenetre.blit(police_info.render(aide, True, BLEU), police_info.render(aide, True, BLEU).get_rect(center=(largeur_f // 2, hauteur_f - 10)))
+
+        pygame.display.flip()
+        premier_affichage_fait = True
+        horloge.tick(60)
+
+
 def afficher_plateau_2d_diagonal(
     fenetre,
     id_defi=65,
     mode_partie="ia_seule",
     etat_retour="difficulte_2d_diagonal",
 ):
+    if mode_partie == "joueur_vs_ia":
+        return _afficher_plateau_2d_diagonal_jvia(fenetre, id_defi, etat_retour)
+
     horloge = pygame.time.Clock()
 
     # Polices
