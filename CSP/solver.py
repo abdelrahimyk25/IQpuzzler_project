@@ -1,18 +1,24 @@
 """
 solver.py - Moteur de résolution CSP des défis 2D et 3D (IQ Puzzler Pro XXL).
 
-Modélisation du problème de satisfaction de contraintes :
+Modélisation formelle P = (X, D, C) conforme au cours IA41 (CM7) :
 - Variables X : les pièces libres restant à placer
-- Domaines D : pour chaque pièce, les couples (orientation, position) valides sur le plateau initial
-- Contraintes C : chaque pièce reste dans le plateau et ne chevauche aucune autre pièce
+- Domaines D : pour chaque pièce, les placements (orientation, position) valides en extension
+- Contraintes C :
+  * unaires : chaque pièce reste dans les limites du plateau et ne touche aucune pièce fixe
+  * binaires : deux pièces ne peuvent pas occuper la même case (aucun chevauchement)
 
-Résolution par Backtracking, guidé par l'heuristique de la case la plus contrainte (MRV)
-et accéléré par la consistance de nœud initiale (domaines D) ainsi que le filtrage des "îlots morts".
+Résolution par Backtracking (Test & Generate) enrichi de :
+- consistance de nœud initiale (filtrage des domaines D_i sur le plateau de départ) ;
+- filtrage dynamique / Forward Checking (suppression des placements incompatibles après chaque pose) ;
+- heuristique MRV exacte (Minimum Remaining Values : plus petit domaine / case la moins couverte) ;
+- détection d'îlots morts (coupure d'instanciations non globalement consistantes).
 """
 
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable
 from typing import Any
 
 from CSP.defis import Challenge
@@ -22,19 +28,19 @@ from Game_Element.plateau import Board
 from Game_Element.PlateauPyramid import PyramidBoard
 
 
-def piece_sort_key(letter: str) -> tuple[list[tuple[int, int]], int]:
+def piece_sort_key(letter: str) -> tuple[int, int]:
     """
-    Clé de tri heuristique des variables X (utilisée avec reverse=True dans CSPSolver).
-    Compare les coordonnées de référence de la pièce puis son nombre d'orientations 2D.
+    Clé de tri heuristique des variables X.
+    Compare le nombre de billes de la pièce puis son nombre d'orientations 2D.
     """
-    piece_coords = PIECES[letter]["coords"]
+    num_balls = len(PIECES[letter]["coords"])
     num_orientations = len(CATALOG[letter])
-    return (piece_coords, num_orientations)
+    return (num_balls, num_orientations)
 
 
 class CSPSolver:
     """
-    Moteur de résolution CSP ad hoc (Test & Generate / Backtracking)
+    Moteur de résolution CSP ad hoc (Backtracking + filtrage dynamique + MRV exact)
     pour les modes 2D (rectangle, losange) et 3D (pyramide) du jeu IQ-Puzzler Pro XXL.
     """
 
@@ -45,14 +51,19 @@ class CSPSolver:
         self.catalog = CATALOG_3D if self.is_3d else CATALOG
         self.enable_dead_islands = enable_dead_islands
 
-        # Tri heuristique des variables X (ordre décroissant selon piece_sort_key)
+        # Tri initial des variables X (plus grandes pièces / plus d'orientations d'abord)
         self.variables_x = sorted(challenge.free_pieces, key=piece_sort_key, reverse=True)
 
-        # Génération des domaines finis D en extension (consistance de nœud sur le plateau initial)
+        # Consistance de nœud (Déf. 5/5 du CM7) : génération des domaines finis D en extension
         self.domains_d = self._generate_initial_domains()
 
-        # Indexation des placements du domaine D par case couverte pour accélérer le Backtracking
-        self._placements_by_cell = self._index_domains_by_cell()
+        # Ordre vertical du CM7 : variable de plus petit domaine initial d'abord
+        self.variables_x.sort(
+            key=lambda piece_id: (len(self.domains_d[piece_id]), -len(PIECES[piece_id]["coords"]))
+        )
+
+        # Précalcul des couples (placement, ensemble des cases couvertes) pour le filtrage et le MRV
+        self._initial_domain_entries = self._build_domain_entries()
 
         # Métriques d'évaluation de l'IA
         self.explored_nodes: int = 0
@@ -66,8 +77,8 @@ class CSPSolver:
     def _generate_initial_domains(self) -> dict[str, list[tuple]]:
         """
         Construit le domaine D_i de chaque pièce libre X_i sur le plateau de départ.
-        Vérifie les 2 contraintes initiales : non-débordement du plateau et compatibilité
-        avec les pièces verrouillées du défi (consistance de nœud).
+        Assure la consistance de nœud : non-débordement du plateau, respect des cases
+        interdites et compatibilité avec les pièces verrouillées du défi.
         """
         domains: dict[str, list[tuple]] = {}
 
@@ -99,47 +110,140 @@ class CSPSolver:
 
         return domains
 
-    def _index_domains_by_cell(self) -> dict[str, dict[tuple, list[tuple]]]:
+    def _build_domain_entries(self) -> dict[str, list[tuple[tuple, frozenset[tuple]]]]:
         """
-        Associe à chaque couple (piece_id, case) la liste des placements du domaine D_i
-        qui couvrent cette case. Permet au Backtracking d'exploiter directement les domaines D.
+        Associe à chaque placement de D_i l'ensemble (frozenset) des cases absolues
+        qu'il occupe sur le plateau, afin de filtrer les domaines et compter le MRV
+        sans modifier le plateau à chaque test.
         """
-        indexed: dict[str, dict[tuple, list[tuple]]] = {}
+        entries_by_piece: dict[str, list[tuple[tuple, frozenset[tuple]]]] = {}
 
-        for piece_id, placements in self.domains_d.items():
-            by_cell: dict[tuple, list[tuple]] = {}
+        for piece_id in self.variables_x:
+            entries: list[tuple[tuple, frozenset[tuple]]] = []
             if self.is_3d:
-                for placement in placements:
+                for placement in self.domains_d[piece_id]:
                     orientation, x0, y0, z0 = placement
-                    for dx, dy, dz in orientation:
-                        cell = (x0 + dx, y0 + dy, z0 + dz)
-                        by_cell.setdefault(cell, []).append(placement)
+                    cells = frozenset((x0 + dx, y0 + dy, z0 + dz) for dx, dy, dz in orientation)
+                    entries.append((placement, cells))
             else:
-                for placement in placements:
+                for placement in self.domains_d[piece_id]:
                     orientation, x0, y0 = placement
-                    for dx, dy in orientation:
-                        cell = (x0 + dx, y0 + dy)
-                        by_cell.setdefault(cell, []).append(placement)
-            indexed[piece_id] = by_cell
+                    cells = frozenset((x0 + dx, y0 + dy) for dx, dy in orientation)
+                    entries.append((placement, cells))
+            entries_by_piece[piece_id] = entries
 
-        return indexed
+        return entries_by_piece
 
-    def _detect_dead_island(self, remaining_pieces: list[str]) -> bool:
+    def _get_empty_cells(self) -> frozenset[tuple]:
+        """Retourne l'ensemble des coordonnées actuellement vides sur le plateau."""
+        if self.is_3d:
+            assert isinstance(self.board, PyramidBoard)
+            base = self.board.base
+            return frozenset(
+                (x, y, z)
+                for z in range(base)
+                for y in range(base - z)
+                for x in range(base - z)
+                if self.board.grid[z][y][x] is None
+            )
+
+        assert isinstance(self.board, Board)
+        return frozenset(
+            (x, y)
+            for y in range(self.board.height)
+            for x in range(self.board.width)
+            if self.board.grid[y][x] is None
+        )
+
+    def _filter_domains(
+        self,
+        current_domains: dict[str, list[tuple[tuple, frozenset[tuple]]]],
+        placed_piece: str,
+        occupied_cells: frozenset[tuple],
+    ) -> dict[str, list[tuple[tuple, frozenset[tuple]]]] | None:
         """
-        Heuristique ad hoc d'élagage : parcourt les composantes connexes de cases vides (BFS).
-        Retourne True s'il existe un îlot vide impossible à combler :
-        - Taille strictement inférieure à la plus petite pièce restante.
-        - Taille ne pouvant accueillir qu'une seule pièce (< 2 * min_size), alors qu'aucune
-          pièce restante n'a exactement cette taille.
+        Filtrage dynamique des domaines (Forward Checking) : après avoir posé `placed_piece`
+        sur `occupied_cells`, retire de chaque domaine restant les placements qui entrent
+        en conflit (violation d'une contrainte binaire de non-chevauchement).
+
+        Retourne None dès qu'une variable restante voit son domaine devenir vide (impasse).
         """
-        if not remaining_pieces:
+        filtered_domains: dict[str, list[tuple[tuple, frozenset[tuple]]]] = {}
+
+        for piece_id, entries in current_domains.items():
+            if piece_id == placed_piece:
+                continue
+            compatible = [entry for entry in entries if occupied_cells.isdisjoint(entry[1])]
+            if not compatible:
+                return None
+            filtered_domains[piece_id] = compatible
+
+        return filtered_domains
+
+    def _select_mrv_branch(
+        self,
+        current_domains: dict[str, list[tuple[tuple, frozenset[tuple]]]],
+        empty_cells: frozenset[tuple],
+    ) -> list[tuple[str, tuple, frozenset[tuple]]] | None:
+        """
+        Heuristique MRV exacte (Minimum Remaining Values — plus petit domaine d'abord, CM7 p. 5) :
+        compare la plus petite taille de domaine parmi les pièces restantes et le plus petit
+        nombre de placements couvrant une case vide, puis branche sur la contrainte la plus stricte.
+
+        Retourne None si un domaine est vide ou si une case vide ne peut plus être couverte.
+        """
+        best_piece = min(current_domains, key=lambda piece_id: len(current_domains[piece_id]))
+        best_piece_entries = current_domains[best_piece]
+        best_piece_count = len(best_piece_entries)
+
+        if best_piece_count == 0:
+            return None
+
+        # Coup forcé : inutile de compter les couvertures par case
+        if best_piece_count == 1:
+            placement, cells = best_piece_entries[0]
+            return [(best_piece, placement, cells)]
+
+        cell_counts = dict.fromkeys(empty_cells, 0)
+        for entries in current_domains.values():
+            for _, cells in entries:
+                for cell in cells:
+                    cell_counts[cell] += 1
+
+        best_cell = min(cell_counts, key=cell_counts.__getitem__)
+        best_cell_count = cell_counts[best_cell]
+
+        if best_cell_count == 0:
+            return None
+
+        if best_piece_count <= best_cell_count:
+            return [
+                (best_piece, placement, cells)
+                for placement, cells in best_piece_entries
+            ]
+
+        return [
+            (piece_id, placement, cells)
+            for piece_id, entries in current_domains.items()
+            for placement, cells in entries
+            if best_cell in cells
+        ]
+
+    def _detect_dead_island(self, remaining_pieces: Iterable[str]) -> bool:
+        """
+        Heuristique ad hoc d'élagage (détection d'instanciations non globalement consistantes) :
+        parcourt les composantes connexes de cases vides (BFS) et retourne True s'il existe
+        un îlot vide impossible à combler avec les pièces restantes.
+        """
+        remaining_list = list(remaining_pieces)
+        if not remaining_list:
             return False
 
         empty_islands = self.board.get_empty_islands()
         if not empty_islands:
             return False
 
-        available_sizes = [len(PIECES[piece_id]["coords"]) for piece_id in remaining_pieces]
+        available_sizes = [len(PIECES[piece_id]["coords"]) for piece_id in remaining_list]
         min_size = min(available_sizes)
 
         for island in empty_islands:
@@ -155,9 +259,9 @@ class CSPSolver:
 
     def solve(self, record_steps: bool = False) -> tuple[bool, dict[str, Any]]:
         """
-        Lance la résolution CSP par Backtracking et retourne (succès, métriques).
-        Si record_steps vaut True, enregistre chaque placement et retrait dans self.steps
-        afin de pouvoir rejouer la recherche pas à pas dans l'interface graphique.
+        Lance la résolution CSP par Backtracking avec MRV exact et filtrage dynamique,
+        puis retourne (succès, métriques). Si record_steps vaut True, enregistre chaque
+        placement et retrait dans self.steps pour l'animation dans l'interface graphique.
         """
         self.explored_nodes = 0
         self.backtracks = 0
@@ -165,66 +269,56 @@ class CSPSolver:
         self._record_steps = record_steps
         start_time = time.perf_counter()
 
-        success = self._backtrack(self.variables_x[:])
+        initial_empty_cells = self._get_empty_cells()
+        success = self._backtrack(self._initial_domain_entries, initial_empty_cells)
 
         self.execution_time_ms = round((time.perf_counter() - start_time) * 1000, 3)
         self._record_steps = False
         return success, self.get_metrics(success)
 
-    def _backtrack(self, remaining_pieces: list[str]) -> bool:
+    def _backtrack(
+        self,
+        current_domains: dict[str, list[tuple[tuple, frozenset[tuple]]]],
+        empty_cells: frozenset[tuple],
+    ) -> bool:
         """
-        Boucle récursive de l'algorithme Test & Generate (Backtracking).
-        À chaque nœud, on choisit la case vide la plus contrainte (MRV) et on essaie de la couvrir
-        avec les placements valides (issus du domaine initial D) de chaque pièce restante.
+        Boucle récursive du Backtracking (Test & Generate) avec filtrage dynamique :
+        1. Sélectionne la branche la plus contrainte via MRV exact (_select_mrv_branch).
+        2. Pose chaque candidat compatible sur le plateau.
+        3. Filtre les domaines des pièces restantes (_filter_domains / Forward Checking).
+        4. Vérifie éventuellement les îlots morts (_detect_dead_island).
+        5. Effectue un retour arrière (remove_piece) en cas d'impasse.
         """
-        target_cell = self.board.most_constrained_cell()
         self.explored_nodes += 1
 
         # Condition d'arrêt : toutes les cases sont remplies (instanciation complète consistante)
-        if target_cell is None:
+        if not empty_cells:
             return True
 
         # Il reste des cases vides mais plus aucune pièce : échec de cette branche
-        if not remaining_pieces:
+        if not current_domains:
             return False
 
-        # On essaie d'instancier une pièce parmi les variables restantes
-        for index, piece_id in enumerate(remaining_pieces):
-            next_remaining = remaining_pieces[:index] + remaining_pieces[index + 1:]
-            candidate_placements = self._placements_by_cell[piece_id].get(target_cell, ())
+        candidates = self._select_mrv_branch(current_domains, empty_cells)
+        if candidates is None:
+            return False
 
-            if self.is_3d:
-                assert isinstance(self.board, PyramidBoard)
-                for orientation, x0, y0, z0 in candidate_placements:
-                    if self.board.can_place(orientation, x0, y0, z0):
-                        self.board.place_piece(piece_id, orientation, x0, y0, z0, locked=False)
-                        if self._record_steps:
-                            self.steps.append(("place", piece_id, self.board.placed_pieces[piece_id]))
+        for piece_id, placement, cells in candidates:
+            self.board.place_piece(piece_id, *placement, locked=False)
+            if self._record_steps:
+                self.steps.append(("place", piece_id, self.board.placed_pieces[piece_id]))
 
-                        if not self.enable_dead_islands or not self._detect_dead_island(next_remaining):
-                            if self._backtrack(next_remaining):
-                                return True
+            next_domains = self._filter_domains(current_domains, piece_id, cells)
+            if next_domains is not None and (
+                not self.enable_dead_islands or not self._detect_dead_island(next_domains)
+            ):
+                if self._backtrack(next_domains, empty_cells - cells):
+                    return True
 
-                        if self._record_steps:
-                            self.steps.append(("remove", piece_id, self.board.placed_pieces[piece_id]))
-                        self.board.remove_piece(piece_id)
-                        self.backtracks += 1
-            else:
-                assert isinstance(self.board, Board)
-                for orientation, x0, y0 in candidate_placements:
-                    if self.board.can_place(orientation, x0, y0):
-                        self.board.place_piece(piece_id, orientation, x0, y0, locked=False)
-                        if self._record_steps:
-                            self.steps.append(("place", piece_id, self.board.placed_pieces[piece_id]))
-
-                        if not self.enable_dead_islands or not self._detect_dead_island(next_remaining):
-                            if self._backtrack(next_remaining):
-                                return True
-
-                        if self._record_steps:
-                            self.steps.append(("remove", piece_id, self.board.placed_pieces[piece_id]))
-                        self.board.remove_piece(piece_id)
-                        self.backtracks += 1
+            if self._record_steps:
+                self.steps.append(("remove", piece_id, self.board.placed_pieces[piece_id]))
+            self.board.remove_piece(piece_id)
+            self.backtracks += 1
 
         return False
 
