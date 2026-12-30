@@ -65,8 +65,7 @@ def afficher_selection_type_jeu(fenetre):
                 if bouton.texte == "Mode IA seule":
                     return ("selection_mode", "ia_seule")
                 elif bouton.texte == "Joueur vs IA":
-                    # Prévu pour la suite du projet (mode tour par tour Joueur contre IA)
-                    message_temporaire = "Le mode Joueur vs IA sera disponible prochainement !"
+                    return ("selection_mode", "joueur_vs_ia")
 
         # 5. Affichage dynamique
         fenetre.fill(BLANC)

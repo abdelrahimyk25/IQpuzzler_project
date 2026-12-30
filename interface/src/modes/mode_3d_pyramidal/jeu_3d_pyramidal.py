@@ -5,6 +5,16 @@ jeu_3d_pyramidal.py - Affichage de la pyramide 3D (5 étages) et animation de la
 import pygame
 
 from controleur_ia import SessionResolutionIA, dessiner_encadre_metriques
+from controleur_jvia import (
+    ORANGE_IA,
+    SessionJoueurVsIA,
+    dessiner_apercu_piece,
+    dessiner_bandeau_statut,
+    dessiner_cadre_plateau,
+    dessiner_halo_dernier_coup_ia,
+    dessiner_reserve_pieces,
+    trouver_case_survolee,
+)
 from ui import Image, Boule, Bouton
 
 # Couleurs de l'interface
@@ -116,12 +126,200 @@ def redessiner_grille_pyramidale(plateau, grille):
         boule.dessiner(plateau.image_base)
 
 
+def _redessiner_pyramide_echelle(plateau, grille, coords_pixels, rayons_pixels):
+    """Redessine une pyramide 3D sur une image redimensionnée en respectant la perspective."""
+    plateau.reinitialiser()
+    boules = []
+    for (col, lig, etage), (px, py) in coords_pixels.items():
+        lettre = grille[etage][lig][col]
+        if lettre is not None:
+            rayon = rayons_pixels[(col, lig, etage)]
+            boules.append((lig, Boule(px, py, COULEURS_PIECES[lettre], rayon)))
+
+    # Tri par indice de ligne croissant (arrière-plan vers premier plan)
+    for _, boule in sorted(boules, key=lambda item: item[0]):
+        boule.dessiner(plateau.image_base)
+
+
+def _afficher_plateau_3d_pyramidal_jvia(fenetre, id_defi, etat_retour):
+    """Mode Joueur vs IA (2 pyramides 3D côte à côte : Joueur à gauche, IA au milieu, réserve à droite)."""
+    horloge = pygame.time.Clock()
+    police_titre = pygame.font.Font(None, 32)
+    police_bouton = pygame.font.Font(None, 22)
+    police_info = pygame.font.Font(None, 19)
+
+    larg_p, haut_p = 188, 410
+    sx, sy = larg_p / 216.0, haut_p / 471.0
+    coords_pixels = {
+        (col, lig, et): (round(px * sx), round(py * sy))
+        for (et, lig, col), (px, py, _r) in COORD_PYRAMIDE.items()
+    }
+    rayons_pixels = {
+        (col, lig, et): max(6, round(r * sx))
+        for (et, lig, col), (_px, _py, r) in COORD_PYRAMIDE.items()
+    }
+
+    plateau_joueur = Image(0, 0, larg_p, haut_p, "plateau_3d_pyramidal.png")
+    plateau_ia = Image(0, 0, larg_p, haut_p, "plateau_3d_pyramidal.png")
+
+    session = SessionJoueurVsIA(id_defi)
+    _redessiner_pyramide_echelle(plateau_joueur, session.plateau_joueur.grid, coords_pixels, rayons_pixels)
+    _redessiner_pyramide_echelle(plateau_ia, session.plateau_ia.grid, coords_pixels, rayons_pixels)
+
+    bouton_orient = Bouton("Orientation (R)", 0, 0, 160, 34, GRIS_CLAIR, BLEU)
+    bouton_plan = Bouton("Plan 3D (F)", 0, 0, 160, 34, GRIS_CLAIR, BLEU)
+    bouton_annuler = Bouton("Annuler (Z)", 0, 0, 160, 34, GRIS_CLAIR, BLEU)
+    bouton_rejouer = Bouton("Rejouer", 0, 0, 160, 34, GRIS_CLAIR, BLEU)
+    bouton_menu = Bouton("Retour au menu", 0, 0, 220, 34, GRIS_CLAIR, BLEU)
+    boutons_action = [bouton_orient, bouton_plan, bouton_annuler, bouton_rejouer, bouton_menu]
+
+    cartes_pieces = {}
+    premier_affichage_fait = False
+
+    while True:
+        largeur_f = fenetre.get_width()
+        hauteur_f = fenetre.get_height()
+        maintenant = pygame.time.get_ticks()
+
+        if premier_affichage_fait and not session.calcul_ia_termine:
+            pygame.event.pump()
+            session.preparer_solution_ia()
+
+        if session.mettre_a_jour_ia(maintenant):
+            _redessiner_pyramide_echelle(plateau_ia, session.plateau_ia.grid, coords_pixels, rayons_pixels)
+
+        # Bandeau de statut tout en haut, puis 3 colonnes : Joueur | IA | Réserve + boutons
+        rect_statut = pygame.Rect(0, 0, min(776, largeur_f - 24), 46)
+        rect_statut.midtop = (largeur_f // 2, 30)
+
+        larg_cadre, haut_cadre = larg_p + 18, haut_p + 36
+        y_cadres = rect_statut.bottom + 8
+        x_gauche = max(12, (largeur_f - 776) // 2)
+
+        rect_cadre_j = pygame.Rect(x_gauche, y_cadres, larg_cadre, haut_cadre)
+        rect_cadre_ia = pygame.Rect(rect_cadre_j.right + 10, y_cadres, larg_cadre, haut_cadre)
+        plateau_joueur.rect.midbottom = (rect_cadre_j.centerx, rect_cadre_j.bottom - 6)
+        plateau_ia.rect.midbottom = (rect_cadre_ia.centerx, rect_cadre_ia.bottom - 6)
+
+        x_droite = rect_cadre_ia.right + 12
+        larg_droite = max(320, largeur_f - x_droite - 12)
+        centre_droite = x_droite + larg_droite // 2
+
+        rect_info_3d = pygame.Rect(x_droite, y_cadres, larg_droite, 28)
+        haut_reserve = max(180, haut_cadre - 166)
+        rect_reserve = pygame.Rect(x_droite, rect_info_3d.bottom + 6, larg_droite, haut_reserve)
+
+        larg_b = min(162, (larg_droite - 10) // 2)
+        for b in (bouton_orient, bouton_plan, bouton_annuler, bouton_rejouer):
+            b.rect.width = larg_b
+        x_c1 = centre_droite - larg_b - 5
+        x_c2 = centre_droite + 5
+        y_l1 = rect_reserve.bottom + 10
+        y_l2 = y_l1 + 42
+        y_l3 = y_l2 + 42
+        bouton_orient.rect.topleft = (x_c1, y_l1)
+        bouton_plan.rect.topleft = (x_c2, y_l1)
+        bouton_annuler.rect.topleft = (x_c1, y_l2)
+        bouton_rejouer.rect.topleft = (x_c2, y_l2)
+        bouton_menu.rect.width = larg_b * 2 + 10
+        bouton_menu.rect.topleft = (x_c1, y_l3)
+
+        pos_souris = pygame.mouse.get_pos()
+        clic_gauche = False
+        case_survolee = trouver_case_survolee(pos_souris, plateau_joueur.rect, coords_pixels, 19)
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return "quitter"
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    return etat_retour
+                elif event.key == pygame.K_r:
+                    session.pivoter_piece(1)
+                elif event.key == pygame.K_f:
+                    session.basculer_miroir_ou_plan()
+                elif event.key == pygame.K_z:
+                    if session.annuler_dernier_coup_joueur():
+                        _redessiner_pyramide_echelle(plateau_joueur, session.plateau_joueur.grid, coords_pixels, rayons_pixels)
+            elif event.type == pygame.MOUSEWHEEL:
+                session.pivoter_piece(1 if event.y >= 0 else -1)
+            elif event.type == pygame.MOUSEBUTTONDOWN:
+                if event.button == 1:
+                    clic_gauche = True
+                elif event.button == 3:
+                    session.pivoter_piece(1)
+
+        for b in boutons_action:
+            b.verifier_survol(pos_souris)
+
+        if clic_gauche:
+            if bouton_orient.est_survole:
+                session.pivoter_piece(1)
+            elif bouton_plan.est_survole:
+                session.basculer_miroir_ou_plan()
+            elif bouton_annuler.est_survole:
+                if session.annuler_dernier_coup_joueur():
+                    _redessiner_pyramide_echelle(plateau_joueur, session.plateau_joueur.grid, coords_pixels, rayons_pixels)
+            elif bouton_rejouer.est_survole:
+                session.reinitialiser()
+                _redessiner_pyramide_echelle(plateau_joueur, session.plateau_joueur.grid, coords_pixels, rayons_pixels)
+                _redessiner_pyramide_echelle(plateau_ia, session.plateau_ia.grid, coords_pixels, rayons_pixels)
+            elif bouton_menu.est_survole:
+                return "menu"
+            else:
+                piece_cliquee = next((pid for pid, r in cartes_pieces.items() if r.collidepoint(pos_souris)), None)
+                if piece_cliquee is not None and not session.partie_terminee:
+                    session.selectionner_piece(piece_cliquee)
+                elif case_survolee is not None:
+                    if session.cliquer_plateau_joueur(case_survolee, maintenant):
+                        _redessiner_pyramide_echelle(plateau_joueur, session.plateau_joueur.grid, coords_pixels, rayons_pixels)
+
+        fenetre.fill(BLANC)
+
+        titre = police_titre.render(
+            f"Défi #{session.id_defi} — {session.difficulte} (3D Pyramidal | Joueur vs IA)", True, NOIR
+        )
+        fenetre.blit(titre, titre.get_rect(center=(largeur_f // 2, 15)))
+        dessiner_bandeau_statut(fenetre, rect_statut, session)
+
+        # Cadre gauche : Pyramide du Joueur
+        titre_j = f"TON PLATEAU ({session.progression_joueur()}/{session.nb_pieces_a_poser})"
+        dessiner_cadre_plateau(fenetre, rect_cadre_j, titre_j, not session.partie_terminee and session.tour == "joueur", BLEU)
+        plateau_joueur.dessiner(fenetre)
+        dessiner_apercu_piece(fenetre, plateau_joueur.rect, session, case_survolee, coords_pixels, rayons_pixels)
+
+        # Cadre milieu : Pyramide de l'IA (CSPSolver)
+        titre_ia = f"PLATEAU IA ({session.progression_ia()}/{session.nb_pieces_a_poser})"
+        dessiner_cadre_plateau(fenetre, rect_cadre_ia, titre_ia, not session.partie_terminee and session.tour == "ia", ORANGE_IA)
+        plateau_ia.dessiner(fenetre)
+        dessiner_halo_dernier_coup_ia(fenetre, plateau_ia.rect, session, coords_pixels, rayons_pixels)
+
+        # Panneau droit : info plan 3D + réserve + boutons
+        txt_3d = session.info_orientation_3d() or "Partie terminée"
+        surf_3d = police_info.render(txt_3d, True, NOIR)
+        fenetre.blit(surf_3d, surf_3d.get_rect(center=rect_info_3d.center))
+
+        cartes_pieces = dessiner_reserve_pieces(fenetre, rect_reserve, session, pos_souris)
+        for b in boutons_action:
+            b.dessiner(fenetre, police_bouton)
+
+        aide = "Clic gauche : poser ou reprendre  |  Clic droit / R : orienter  |  F : plan 3D  |  Z : annuler"
+        fenetre.blit(police_info.render(aide, True, BLEU), police_info.render(aide, True, BLEU).get_rect(center=(largeur_f // 2, hauteur_f - 11)))
+
+        pygame.display.flip()
+        premier_affichage_fait = True
+        horloge.tick(60)
+
+
 def afficher_plateau_3d_pyramidal(
     fenetre,
     id_defi=129,
     mode_partie="ia_seule",
     etat_retour="difficulte_3d_pyramidal",
 ):
+    if mode_partie == "joueur_vs_ia":
+        return _afficher_plateau_3d_pyramidal_jvia(fenetre, id_defi, etat_retour)
+
     horloge = pygame.time.Clock()
 
     # Polices
